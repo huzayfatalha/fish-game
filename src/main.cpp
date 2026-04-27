@@ -28,9 +28,12 @@
 
 static const int WINDOW_WIDTH = 1000;
 static const int WINDOW_HEIGHT = 700;
-static const int MAX_ENEMIES = 6;
+static const int MAX_FISH = 12;
+static const int MAX_ENEMIES = MAX_FISH;
 static const int BUBBLE_COUNT = 15;
 static const float PI = 3.14159265358979323846f;
+static const int SAND_DOT_COUNT = 40;
+static const int PLANT_COUNT = 7;
 
 struct Fish {
     float x, y;
@@ -77,6 +80,15 @@ static bool specialKeyState[256] = {false};
 static int playerFacing = 1;
 static bool gameOver = false;
 static int frameCounter = 0;
+static float gameTime = 0.0f;
+static float wave1Offset = 0.0f;
+static float wave2Offset = 0.0f;
+static float wave3Offset = 0.0f;
+static bool initialSpawning = false;
+static float plantSwayOffset[PLANT_COUNT];
+static float sandDotX[SAND_DOT_COUNT];
+static float sandDotY[SAND_DOT_COUNT];
+static int sandDotColorIndex[SAND_DOT_COUNT];
 
 static const Color kEnemyPalette[] = {
     {0.98f, 0.33f, 0.25f},
@@ -132,6 +144,103 @@ static void drawCenteredBitmapString(float centerX, float y, void *font, const s
 
 static Color darker(const Color &color, float factor) {
     return {color.r * factor, color.g * factor, color.b * factor};
+}
+
+enum FishTier {
+    SMALL_FISH,
+    MEDIUM_FISH,
+    LARGE_FISH
+};
+
+static FishTier tierFromScale(float scale) {
+    if (scale <= 0.7f) {
+        return SMALL_FISH;
+    }
+    if (scale <= 1.3f) {
+        return MEDIUM_FISH;
+    }
+    return LARGE_FISH;
+}
+
+static float scaleFromTier(FishTier tier) {
+    if (tier == SMALL_FISH) {
+        return randomFloat(0.3f, 0.7f);
+    }
+    if (tier == MEDIUM_FISH) {
+        return randomFloat(0.8f, 1.3f);
+    }
+    return randomFloat(1.6f, 2.5f);
+}
+
+static void countAliveTiers(int &smallCount, int &mediumCount, int &largeCount) {
+    smallCount = 0;
+    mediumCount = 0;
+    largeCount = 0;
+
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        if (!enemies[i].alive) {
+            continue;
+        }
+        FishTier tier = tierFromScale(enemies[i].scale);
+        if (tier == SMALL_FISH) {
+            ++smallCount;
+        } else if (tier == MEDIUM_FISH) {
+            ++mediumCount;
+        } else {
+            ++largeCount;
+        }
+    }
+}
+
+static FishTier chooseTierForRespawn() {
+    int smallCount = 0;
+    int mediumCount = 0;
+    int largeCount = 0;
+    countAliveTiers(smallCount, mediumCount, largeCount);
+
+    if (smallCount < 6) {
+        return SMALL_FISH;
+    }
+    if (mediumCount < 4) {
+        return MEDIUM_FISH;
+    }
+    if (largeCount < 2) {
+        return LARGE_FISH;
+    }
+    return SMALL_FISH;
+}
+
+static FishTier chooseTierForInitialSpawn(int index) {
+    if (index < 4) {
+        return SMALL_FISH;
+    }
+
+    int smallCount = 0;
+    int mediumCount = 0;
+    int largeCount = 0;
+    countAliveTiers(smallCount, mediumCount, largeCount);
+
+    if (smallCount < 6) {
+        return SMALL_FISH;
+    }
+    if (mediumCount < 4) {
+        return MEDIUM_FISH;
+    }
+    return LARGE_FISH;
+}
+
+static void initSandDots() {
+    for (int i = 0; i < SAND_DOT_COUNT; ++i) {
+        sandDotX[i] = randomFloat(8.0f, WINDOW_WIDTH - 8.0f);
+        sandDotY[i] = randomFloat(4.0f, 56.0f);
+        sandDotColorIndex[i] = randomInt(0, 2);
+    }
+}
+
+static void initPlantSwayOffsets() {
+    for (int i = 0; i < PLANT_COUNT; ++i) {
+        plantSwayOffset[i] = randomFloat(0.0f, 2.0f * PI);
+    }
 }
 
 static Color pickUnusedPaletteColor() {
@@ -305,21 +414,86 @@ static void drawBackground() {
     glVertex2i(0, 0);
     glEnd();
 
-    glColor4f(0.08f, 0.35f, 0.55f, 0.18f);
-    for (int y = 80; y < WINDOW_HEIGHT - 60; y += 35) {
-        bresenhamLine(0, y, WINDOW_WIDTH, y);
+    glLineWidth(2.0f);
+    glColor4f(0.4f, 0.8f, 1.0f, 0.9f);
+    glBegin(GL_LINE_STRIP);
+    for (int x = 0; x <= WINDOW_WIDTH; x += 2) {
+        float y = (WINDOW_HEIGHT - 20.0f) + 6.0f * std::sin((x + wave1Offset) * 0.03f);
+        glVertex2f(static_cast<float>(x), y);
+    }
+    glEnd();
+
+    glColor4f(0.3f, 0.7f, 0.95f, 0.9f);
+    glBegin(GL_LINE_STRIP);
+    for (int x = 0; x <= WINDOW_WIDTH; x += 2) {
+        float y = (WINDOW_HEIGHT - 20.0f) + 4.0f * std::sin((x + wave2Offset + 50.0f) * 0.05f);
+        glVertex2f(static_cast<float>(x), y);
+    }
+    glEnd();
+
+    glColor4f(0.5f, 0.9f, 1.0f, 0.9f);
+    glBegin(GL_LINE_STRIP);
+    for (int x = 0; x <= WINDOW_WIDTH; x += 2) {
+        float y = (WINDOW_HEIGHT - 20.0f) + 3.0f * std::sin((x + wave3Offset + 100.0f) * 0.07f);
+        glVertex2f(static_cast<float>(x), y);
+    }
+    glEnd();
+    glLineWidth(1.0f);
+
+    glColor4f(0.6f, 0.85f, 1.0f, 0.15f);
+    for (int i = 0; i < 8; ++i) {
+        float x0 = 30.0f + i * 125.0f;
+        float y0 = WINDOW_HEIGHT - 8.0f;
+        float x1 = x0 + 70.0f;
+        float y1 = WINDOW_HEIGHT * 0.48f - i * 8.0f;
+        glBegin(GL_LINES);
+        glVertex2f(x0, y0);
+        glVertex2f(x1, y1);
+        glEnd();
     }
 }
 
 static void drawSand() {
+    static const Color dotPalette[3] = {
+        {0.75f, 0.62f, 0.40f},
+        {0.60f, 0.48f, 0.30f},
+        {0.90f, 0.78f, 0.55f}
+    };
+
     glBegin(GL_QUADS);
-    glColor4f(0.69f, 0.58f, 0.31f, 1.0f);
+    glColor4f(0.65f, 0.50f, 0.28f, 1.0f);
     glVertex2i(0, 0);
     glVertex2i(WINDOW_WIDTH, 0);
-    glColor4f(0.80f, 0.71f, 0.38f, 1.0f);
-    glVertex2i(WINDOW_WIDTH, 80);
-    glVertex2i(0, 80);
+    glColor4f(0.87f, 0.72f, 0.45f, 1.0f);
+    glVertex2i(WINDOW_WIDTH, 60);
+    glVertex2i(0, 60);
     glEnd();
+
+    glColor4f(0.75f, 0.60f, 0.35f, 0.85f);
+    glLineWidth(1.0f);
+    for (int i = 0; i < 10; ++i) {
+        glBegin(GL_LINE_STRIP);
+        for (int x = 0; x <= WINDOW_WIDTH; x += 3) {
+            float y = 68.0f + i * 5.0f + 2.0f * std::sin(x * 0.08f + static_cast<float>(i));
+            glVertex2f(static_cast<float>(x), y);
+        }
+        glEnd();
+    }
+
+    for (int i = 0; i < SAND_DOT_COUNT; ++i) {
+        Color dotColor = dotPalette[sandDotColorIndex[i]];
+        drawFilledEllipseFromCircle(sandDotX[i], sandDotY[i], 1.0f + (i % 2), 1.0f + (i % 2), dotColor, 1.0f);
+    }
+
+    glColor4f(1.0f, 0.95f, 0.80f, 0.95f);
+    glLineWidth(2.0f);
+    glBegin(GL_LINE_STRIP);
+    for (int x = 0; x <= WINDOW_WIDTH; x += 3) {
+        float y = 60.0f + 3.0f * std::sin(x * 0.06f);
+        glVertex2f(static_cast<float>(x), y);
+    }
+    glEnd();
+    glLineWidth(1.0f);
 }
 
 static void drawRock(float x, float y, float scale, const Color &color) {
@@ -335,28 +509,51 @@ static void drawRock(float x, float y, float scale, const Color &color) {
 }
 
 static void drawPlants() {
-    const int baseX[5] = {120, 260, 420, 610, 810};
-    const Color shades[5] = {
-        {0.12f, 0.54f, 0.24f},
-        {0.16f, 0.64f, 0.28f},
-        {0.10f, 0.48f, 0.20f},
-        {0.18f, 0.58f, 0.22f},
-        {0.14f, 0.70f, 0.30f}
-    };
+    const float baseX[PLANT_COUNT] = {50.0f, 120.0f, 220.0f, 350.0f, 480.0f, 580.0f, 680.0f};
 
-    for (int i = 0; i < 5; ++i) {
-        float x = static_cast<float>(baseX[i]);
-        float y = 80.0f;
+    for (int i = 0; i < PLANT_COUNT; ++i) {
+        float px = baseX[i];
+        float py = 60.0f;
+        int segmentCount = (i % 2 == 0) ? 8 : 6;
+        float swayAngle = std::sin(gameTime * 1.2f + plantSwayOffset[i]) * 8.0f;
 
-        glColor4f(shades[i].r, shades[i].g, shades[i].b, 1.0f);
-        int dx = (i % 2 == 0) ? 18 : -18;
-        int segmentTop = 150 + i * 10;
-        bresenhamLine(static_cast<int>(x), static_cast<int>(y), static_cast<int>(x + dx), segmentTop - 15);
-        bresenhamLine(static_cast<int>(x + dx), segmentTop - 15, static_cast<int>(x - dx / 2), segmentTop + 18);
-        bresenhamLine(static_cast<int>(x - dx / 2), segmentTop + 18, static_cast<int>(x + dx), segmentTop + 48);
-        bresenhamLine(static_cast<int>(x + dx), segmentTop + 48, static_cast<int>(x), segmentTop + 78);
-        bresenhamLine(static_cast<int>(x), static_cast<int>(y + 10), static_cast<int>(x - dx / 3), segmentTop + 26);
-        bresenhamLine(static_cast<int>(x + 5), static_cast<int>(y + 22), static_cast<int>(x + dx / 2), segmentTop + 36);
+        for (int s = 0; s < segmentCount; ++s) {
+            float t = static_cast<float>(s) / static_cast<float>(segmentCount - 1);
+            Color stemColor = {
+                0.0f + (0.3f - 0.0f) * t,
+                0.4f + (0.9f - 0.4f) * t,
+                0.1f + (0.2f - 0.1f) * t
+            };
+
+            int segmentLen = 18 + ((i + s) % 7);
+            float bend = 20.0f + static_cast<float>((i * 3 + s * 5) % 16);
+            float angleFromVertical = ((s % 2 == 0) ? bend : -bend) + swayAngle;
+            float rad = angleFromVertical * PI / 180.0f;
+
+            float nx = px + std::sin(rad) * segmentLen;
+            float ny = py + std::cos(rad) * segmentLen;
+
+            glColor4f(stemColor.r, stemColor.g, stemColor.b, 1.0f);
+            bresenhamLine(static_cast<int>(px), static_cast<int>(py), static_cast<int>(nx), static_cast<int>(ny));
+
+            Color leafColor = {
+                clampValue(stemColor.r + 0.10f, 0.0f, 1.0f),
+                clampValue(stemColor.g + 0.08f, 0.0f, 1.0f),
+                clampValue(stemColor.b + 0.03f, 0.0f, 1.0f)
+            };
+            glColor4f(leafColor.r, leafColor.g, leafColor.b, 0.9f);
+            glBegin(GL_POLYGON);
+            for (int p = 0; p < 8; ++p) {
+                float a = (2.0f * PI * p) / 8.0f;
+                float lx = nx + std::cos(a) * 2.8f;
+                float ly = ny + std::sin(a) * 1.8f;
+                glVertex2f(lx, ly);
+            }
+            glEnd();
+
+            px = nx;
+            py = ny;
+        }
     }
 }
 
@@ -406,17 +603,8 @@ void drawBubbles() {
     }
 }
 
-static void drawCausticLines() {
-    glColor4f(0.65f, 0.90f, 1.0f, 0.11f);
-    for (int y = 120; y < WINDOW_HEIGHT - 120; y += 58) {
-        int offset = (frameCounter + y) % 70;
-        bresenhamLine(25 + offset, y, WINDOW_WIDTH - 25 - offset, y);
-    }
-}
-
 void drawEnvironment() {
     drawBackground();
-    drawCausticLines();
     drawSand();
     drawRock(90.0f, 54.0f, 1.0f, {0.48f, 0.50f, 0.53f});
     drawRock(340.0f, 48.0f, 1.25f, {0.41f, 0.44f, 0.47f});
@@ -443,14 +631,28 @@ static void drawFishCoreGlow(const Fish &fish, const Color &glowColor) {
     drawEllipseOutlineFromCircle(fish.x, fish.y, bodyLength * 0.70f, bodyHeight * 0.70f, glowColor, 0.18f);
 }
 
+static void drawEdiblePulseOutline(const Fish &fish) {
+    float pulse = (std::sin(gameTime * 4.0f) + 1.0f) * 0.5f;
+    float pulseRadius = getCollisionRadius(fish) + 2.0f + pulse * 4.0f;
+    int radiusInt = static_cast<int>(pulseRadius);
+    std::vector<Point> circlePoints = midpointCircle(std::max(2, radiusInt));
+
+    glColor3f(1.0f, 1.0f, 1.0f);
+    glLineWidth(2.0f);
+    glBegin(GL_LINE_LOOP);
+    for (std::size_t i = 0; i < circlePoints.size(); ++i) {
+        glVertex2f(circlePoints[i].x, circlePoints[i].y);
+    }
+    glEnd();
+    glLineWidth(1.0f);
+}
+
 void drawFishBody(const Fish &fish) {
     float bodyLength = 44.0f * fish.scale;
     float bodyHeight = 24.0f * fish.scale;
     Color bodyColor = {fish.r, fish.g, fish.b};
 
-    if (fish.edible) {
-        drawFishCoreGlow(fish, {1.0f, 1.0f, 1.0f});
-    } else if (fish.dangerous) {
+    if (fish.dangerous) {
         drawFishCoreGlow(fish, {1.0f, 0.18f, 0.18f});
     }
 
@@ -544,6 +746,11 @@ static void drawFish(const Fish &fish) {
     local.y = 0.0f;
     local.direction = 1;
 
+    if (fish.edible) {
+        // Bright pulsing edible ring drawn before the fish body.
+        drawEdiblePulseOutline(local);
+    }
+
     drawFishBody(local);
     drawFishTail(local);
     drawFishFin(local);
@@ -563,6 +770,54 @@ void drawEnemyFish() {
     }
 }
 
+static int nearestEdibleFish(float &outDistance) {
+    int bestIndex = -1;
+    outDistance = 1e9f;
+
+    for (int i = 0; i < MAX_ENEMIES; ++i) {
+        if (!enemies[i].alive || !enemies[i].edible) {
+            continue;
+        }
+
+        float dist = distanceBetween(player.x, player.y, enemies[i].x, enemies[i].y);
+        if (dist < outDistance) {
+            outDistance = dist;
+            bestIndex = i;
+        }
+    }
+
+    return bestIndex;
+}
+
+static void drawEdiblePointer() {
+    float nearestDistance = 0.0f;
+    int targetIndex = nearestEdibleFish(nearestDistance);
+    if (targetIndex < 0 || nearestDistance <= 150.0f) {
+        return;
+    }
+
+    float dx = enemies[targetIndex].x - player.x;
+    float dy = enemies[targetIndex].y - player.y;
+    float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 0.01f) {
+        return;
+    }
+
+    dx /= len;
+    dy /= len;
+    float px = -dy;
+    float py = dx;
+    float tipX = player.x + dx * 44.0f;
+    float tipY = player.y + dy * 44.0f;
+
+    glColor4f(1.0f, 1.0f, 1.0f, 0.95f);
+    glBegin(GL_TRIANGLES);
+    glVertex2f(tipX, tipY);
+    glVertex2f(tipX - dx * 14.0f + px * 6.0f, tipY - dy * 14.0f + py * 6.0f);
+    glVertex2f(tipX - dx * 14.0f - px * 6.0f, tipY - dy * 14.0f - py * 6.0f);
+    glEnd();
+}
+
 // ============================================================
 // SECTION 5: Game Logic
 //            - updateGame()
@@ -573,7 +828,9 @@ void drawEnemyFish() {
 
 void spawnEnemy(int index) {
     Fish enemy{};
-    enemy.scale = randomFloat(0.5f, 2.5f);
+    bool isRespawn = enemyRespawnPending[index];
+    FishTier tier = initialSpawning ? chooseTierForInitialSpawn(index) : chooseTierForRespawn();
+    enemy.scale = scaleFromTier(tier);
     enemy.speed = 0.0f;
     enemy.direction = (randomInt(0, 1) == 0) ? 1 : -1;
     enemy.alive = true;
@@ -595,11 +852,37 @@ void spawnEnemy(int index) {
 
     float bodyLength = 44.0f * enemy.scale;
     float margin = bodyLength * 0.65f + 20.0f;
-    bool spawnLeft = (randomInt(0, 1) == 0);
 
-    enemy.x = spawnLeft ? -margin : static_cast<float>(WINDOW_WIDTH) + margin;
-    enemy.y = randomFloat(120.0f, WINDOW_HEIGHT - 120.0f);
-    enemy.direction = spawnLeft ? 1 : -1;
+    if (isRespawn) {
+        bool spawnLeft = (randomInt(0, 1) == 0);
+        enemy.x = spawnLeft ? margin : static_cast<float>(WINDOW_WIDTH) - margin;
+        enemy.y = randomFloat(120.0f, WINDOW_HEIGHT - 120.0f);
+        enemy.direction = spawnLeft ? 1 : -1;
+    } else {
+        float zoneStart = margin;
+        float zoneEnd = WINDOW_WIDTH - margin;
+
+        if (tier == SMALL_FISH) {
+            zoneStart = margin;
+            zoneEnd = WINDOW_WIDTH * 0.33f - margin;
+        } else if (tier == MEDIUM_FISH) {
+            zoneStart = WINDOW_WIDTH * 0.33f + margin;
+            zoneEnd = WINDOW_WIDTH * 0.66f - margin;
+        } else {
+            zoneStart = WINDOW_WIDTH * 0.66f + margin;
+            zoneEnd = WINDOW_WIDTH - margin;
+        }
+
+        if (zoneEnd <= zoneStart + 1.0f) {
+            zoneStart = margin;
+            zoneEnd = WINDOW_WIDTH - margin;
+        }
+
+        enemy.x = randomFloat(zoneStart, zoneEnd);
+        enemy.y = randomFloat(120.0f, WINDOW_HEIGHT - 120.0f);
+        enemy.direction = (randomInt(0, 1) == 0) ? 1 : -1;
+    }
+
     enemy.angle = randomFloat(-4.0f, 4.0f);
 
     enemies[index] = enemy;
@@ -621,11 +904,13 @@ void resetGame() {
     gameOver = false;
     frameCounter = 0;
 
+    initialSpawning = true;
     for (int i = 0; i < MAX_ENEMIES; ++i) {
         enemyRespawnPending[i] = false;
         enemyRespawnTimer[i] = 0.0f;
         spawnEnemy(i);
     }
+    initialSpawning = false;
 
     for (int i = 0; i < BUBBLE_COUNT; ++i) {
         bubbles[i].x = randomFloat(40.0f, WINDOW_WIDTH - 40.0f);
@@ -677,7 +962,7 @@ static void updatePlayerState() {
     player.x += player.vx;
     player.y += player.vy;
 
-    float playerRadius = getCollisionRadius({0.0f, 0.0f, player.scale, 0.0f, 0.0f, 0.0f, 1, true, false, false});
+    float playerRadius = 20.0f * player.scale;
     float boundX = playerRadius + 15.0f;
     float boundY = playerRadius + 85.0f;
 
@@ -781,7 +1066,7 @@ static void processCollisions() {
             enemies[i].edible = false;
             enemies[i].dangerous = false;
             enemyRespawnPending[i] = true;
-            enemyRespawnTimer[i] = 2.0f;
+            enemyRespawnTimer[i] = 1.5f;
 
             player.scale = clampValue(player.scale + 0.15f, 1.0f, 4.0f);
             player.score += 10;
@@ -805,6 +1090,10 @@ void updateGame() {
     updateBubblesLogic();
     processCollisions();
     handleEnemyRespawns(0.016f);
+    gameTime += 0.016f;
+    wave1Offset += 0.5f;
+    wave2Offset += 0.8f;
+    wave3Offset += 1.1f;
     ++frameCounter;
 }
 
@@ -924,6 +1213,7 @@ static void display() {
     drawEnvironment();
     drawBubbles();
     drawEnemyFish();
+    drawEdiblePointer();
     drawPlayer();
     drawHud();
 
@@ -960,6 +1250,8 @@ static void reshape(int width, int height) {
 
 static void initGame() {
     std::srand(static_cast<unsigned int>(std::time(nullptr)));
+    initSandDots();
+    initPlantSwayOffsets();
     resetGame();
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
