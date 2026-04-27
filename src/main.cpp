@@ -32,8 +32,10 @@ static const int MAX_FISH = 12;
 static const int MAX_ENEMIES = MAX_FISH;
 static const int BUBBLE_COUNT = 15;
 static const float PI = 3.14159265358979323846f;
-static const int SAND_DOT_COUNT = 40;
-static const int PLANT_COUNT = 7;
+static const int PLANT_COUNT = 9;
+static const int PEBBLE_COUNT = 15;
+static const int SHELL_COUNT = 10;
+static const int SAND_PARTICLE_COUNT = 8;
 
 struct Fish {
     float x, y;
@@ -86,9 +88,16 @@ static float wave2Offset = 0.0f;
 static float wave3Offset = 0.0f;
 static bool initialSpawning = false;
 static float plantSwayOffset[PLANT_COUNT];
-static float sandDotX[SAND_DOT_COUNT];
-static float sandDotY[SAND_DOT_COUNT];
-static int sandDotColorIndex[SAND_DOT_COUNT];
+static float pebbleX[PEBBLE_COUNT];
+static float pebbleY[PEBBLE_COUNT];
+static float pebbleRadius[PEBBLE_COUNT];
+static int pebbleColorIndex[PEBBLE_COUNT];
+static float shellX[SHELL_COUNT];
+static float shellY[SHELL_COUNT];
+static float shellRadius[SHELL_COUNT];
+static int shellColorIndex[SHELL_COUNT];
+static float sandParticleX[SAND_PARTICLE_COUNT];
+static float sandParticleY[SAND_PARTICLE_COUNT];
 
 static const Color kEnemyPalette[] = {
     {0.98f, 0.33f, 0.25f},
@@ -229,17 +238,30 @@ static FishTier chooseTierForInitialSpawn(int index) {
     return LARGE_FISH;
 }
 
-static void initSandDots() {
-    for (int i = 0; i < SAND_DOT_COUNT; ++i) {
-        sandDotX[i] = randomFloat(8.0f, WINDOW_WIDTH - 8.0f);
-        sandDotY[i] = randomFloat(4.0f, 56.0f);
-        sandDotColorIndex[i] = randomInt(0, 2);
-    }
-}
-
 static void initPlantSwayOffsets() {
     for (int i = 0; i < PLANT_COUNT; ++i) {
         plantSwayOffset[i] = randomFloat(0.0f, 2.0f * PI);
+    }
+}
+
+static void initSeabedDecor() {
+    for (int i = 0; i < PEBBLE_COUNT; ++i) {
+        pebbleX[i] = randomFloat(12.0f, WINDOW_WIDTH - 12.0f);
+        pebbleY[i] = randomFloat(8.0f, 66.0f);
+        pebbleRadius[i] = randomFloat(3.0f, 6.0f);
+        pebbleColorIndex[i] = randomInt(0, 3);
+    }
+
+    for (int i = 0; i < SHELL_COUNT; ++i) {
+        shellX[i] = randomFloat(16.0f, WINDOW_WIDTH - 16.0f);
+        shellY[i] = randomFloat(10.0f, 63.0f);
+        shellRadius[i] = randomFloat(6.0f, 10.0f);
+        shellColorIndex[i] = randomInt(0, 1);
+    }
+
+    for (int i = 0; i < SAND_PARTICLE_COUNT; ++i) {
+        sandParticleX[i] = randomFloat(10.0f, WINDOW_WIDTH - 10.0f);
+        sandParticleY[i] = randomFloat(74.0f, 96.0f);
     }
 }
 
@@ -453,46 +475,275 @@ static void drawBackground() {
     }
 }
 
-static void drawSand() {
-    static const Color dotPalette[3] = {
-        {0.75f, 0.62f, 0.40f},
-        {0.60f, 0.48f, 0.30f},
-        {0.90f, 0.78f, 0.55f}
-    };
+static float duneTopY(float x) {
+    return 70.0f + 10.0f * std::sin(x * 0.018f) + 5.0f * std::sin(x * 0.04f);
+}
 
-    glBegin(GL_QUADS);
-    glColor4f(0.65f, 0.50f, 0.28f, 1.0f);
-    glVertex2i(0, 0);
-    glVertex2i(WINDOW_WIDTH, 0);
-    glColor4f(0.87f, 0.72f, 0.45f, 1.0f);
-    glVertex2i(WINDOW_WIDTH, 60);
-    glVertex2i(0, 60);
+static Color lerpColor(const Color &a, const Color &b, float t) {
+    return {
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t
+    };
+}
+
+static void drawLeafBlade(float baseX,
+                          float baseY,
+                          float dirX,
+                          float dirY,
+                          float length,
+                          float maxWidth,
+                          const Color &leafColor,
+                          const Color &veinColor) {
+    float len = std::sqrt(dirX * dirX + dirY * dirY);
+    if (len < 0.001f) {
+        return;
+    }
+
+    dirX /= len;
+    dirY /= len;
+    float sideX = -dirY;
+    float sideY = dirX;
+
+    std::vector<Point> bladePoints;
+    bladePoints.reserve(12);
+
+    for (int i = 0; i < 6; ++i) {
+        float t = static_cast<float>(i) / 5.0f;
+        float centerX = baseX + dirX * (length * t);
+        float centerY = baseY + dirY * (length * t);
+        float halfWidth = maxWidth * std::sin(PI * t);
+        bladePoints.push_back({centerX + sideX * halfWidth, centerY + sideY * halfWidth});
+    }
+    for (int i = 5; i >= 0; --i) {
+        float t = static_cast<float>(i) / 5.0f;
+        float centerX = baseX + dirX * (length * t);
+        float centerY = baseY + dirY * (length * t);
+        float halfWidth = maxWidth * std::sin(PI * t);
+        bladePoints.push_back({centerX - sideX * halfWidth, centerY - sideY * halfWidth});
+    }
+
+    glColor4f(leafColor.r, leafColor.g, leafColor.b, 0.95f);
+    glBegin(GL_POLYGON);
+    for (std::size_t i = 0; i < bladePoints.size(); ++i) {
+        glVertex2f(bladePoints[i].x, bladePoints[i].y);
+    }
     glEnd();
 
-    glColor4f(0.75f, 0.60f, 0.35f, 0.85f);
+    int veinX0 = static_cast<int>(baseX);
+    int veinY0 = static_cast<int>(baseY);
+    int veinX1 = static_cast<int>(baseX + dirX * length);
+    int veinY1 = static_cast<int>(baseY + dirY * length);
+    glColor4f(veinColor.r, veinColor.g, veinColor.b, 1.0f);
+    bresenhamLine(veinX0, veinY0, veinX1, veinY1);
+}
+
+static void drawStemRibbon(int segments,
+                           float totalHeight,
+                           float baseWidth,
+                           float tipWidth,
+                           float curve,
+                           float swayDegrees,
+                           bool denseLeaves,
+                           float leafLengthScale) {
+    std::vector<Point> stemCenter(segments + 1);
+    std::vector<float> stemWidth(segments + 1);
+
+    Color baseCol = {0.05f, 0.35f, 0.05f};
+    Color midCol = {0.10f, 0.65f, 0.10f};
+    Color tipCol = {0.40f, 0.90f, 0.20f};
+
+    float segmentHeight = totalHeight / static_cast<float>(segments);
+    float swayRad = swayDegrees * PI / 180.0f;
+
+    for (int i = 0; i <= segments; ++i) {
+        float u = static_cast<float>(i) / static_cast<float>(segments);
+        float x = curve * std::sin(i * 0.3f + swayRad) * u;
+        float y = i * segmentHeight;
+        stemCenter[i] = {x, y};
+        stemWidth[i] = baseWidth + (tipWidth - baseWidth) * u;
+    }
+
+    for (int i = 0; i < segments; ++i) {
+        Point p0 = stemCenter[i];
+        Point p1 = stemCenter[i + 1];
+        float dx = p1.x - p0.x;
+        float dy = p1.y - p0.y;
+        float len = std::sqrt(dx * dx + dy * dy);
+        if (len < 0.001f) {
+            continue;
+        }
+
+        float nx = -dy / len;
+        float ny = dx / len;
+
+        Point l0 = {p0.x - nx * stemWidth[i] * 0.5f, p0.y - ny * stemWidth[i] * 0.5f};
+        Point r0 = {p0.x + nx * stemWidth[i] * 0.5f, p0.y + ny * stemWidth[i] * 0.5f};
+        Point l1 = {p1.x - nx * stemWidth[i + 1] * 0.5f, p1.y - ny * stemWidth[i + 1] * 0.5f};
+        Point r1 = {p1.x + nx * stemWidth[i + 1] * 0.5f, p1.y + ny * stemWidth[i + 1] * 0.5f};
+
+        float t0 = static_cast<float>(i) / static_cast<float>(segments);
+        float t1 = static_cast<float>(i + 1) / static_cast<float>(segments);
+        Color c0 = (t0 < 0.5f) ? lerpColor(baseCol, midCol, t0 * 2.0f) : lerpColor(midCol, tipCol, (t0 - 0.5f) * 2.0f);
+        Color c1 = (t1 < 0.5f) ? lerpColor(baseCol, midCol, t1 * 2.0f) : lerpColor(midCol, tipCol, (t1 - 0.5f) * 2.0f);
+
+        glBegin(GL_POLYGON);
+        glColor4f(c0.r, c0.g, c0.b, 0.95f);
+        glVertex2f(l0.x, l0.y);
+        glVertex2f(r0.x, r0.y);
+        glColor4f(c1.r, c1.g, c1.b, 0.95f);
+        glVertex2f(r1.x, r1.y);
+        glVertex2f(l1.x, l1.y);
+        glEnd();
+
+        glColor4f(0.04f, 0.30f, 0.06f, 0.8f);
+        bresenhamLine(static_cast<int>(l0.x), static_cast<int>(l0.y), static_cast<int>(l1.x), static_cast<int>(l1.y));
+        bresenhamLine(static_cast<int>(r0.x), static_cast<int>(r0.y), static_cast<int>(r1.x), static_cast<int>(r1.y));
+
+        bool placeLeaf = denseLeaves ? (i >= 1) : (i >= 1 && i % 2 == 0);
+        if (placeLeaf) {
+            float side = ((i / 2) % 2 == 0) ? 1.0f : -1.0f;
+            float outwardX = nx * side;
+            float outwardY = ny * side;
+            float theta = (40.0f + static_cast<float>((i * 7) % 21)) * PI / 180.0f;
+            float leafDirX = (dx / len) * std::cos(theta) + outwardX * std::sin(theta);
+            float leafDirY = (dy / len) * std::cos(theta) + outwardY * std::sin(theta);
+
+            float leafT = static_cast<float>(i + 1) / static_cast<float>(segments);
+            float leafLength = (25.0f + 10.0f * leafT) * leafLengthScale;
+            float leafWidth = (denseLeaves ? 6.0f : 7.0f) * leafLengthScale;
+
+            drawLeafBlade(p1.x,
+                          p1.y,
+                          leafDirX,
+                          leafDirY,
+                          leafLength,
+                          leafWidth,
+                          {0.2f, 0.85f, 0.15f},
+                          {0.0f, 0.5f, 0.05f});
+        }
+    }
+}
+
+static void drawSeaweedTypeA(float swayOffset) {
+    float elapsed = glutGet(GLUT_ELAPSED_TIME) * 0.001f;
+    float swayAngle = std::sin(elapsed * 1.5f + swayOffset) * 12.0f;
+    drawStemRibbon(9, 150.0f, 6.0f, 2.0f, 16.0f, swayAngle, false, 1.0f);
+}
+
+static void drawSeaweedTypeB(float swayOffset) {
+    float elapsed = glutGet(GLUT_ELAPSED_TIME) * 0.001f;
+    float swayAngle = std::sin(elapsed * 1.5f + swayOffset) * 9.0f;
+    drawStemRibbon(5, 72.0f, 7.0f, 3.0f, 11.0f, swayAngle, true, 0.75f);
+
+    float tipX = 11.0f * std::sin(5.0f * 0.3f + swayAngle * PI / 180.0f);
+    float tipY = 72.0f;
+    drawFilledEllipseFromCircle(tipX, tipY, 7.0f, 7.0f, {0.28f, 0.90f, 0.22f}, 1.0f);
+}
+
+static void drawSeaweedTypeC(float swayOffset) {
+    float elapsed = glutGet(GLUT_ELAPSED_TIME) * 0.001f;
+    float swayAngle = std::sin(elapsed * 2.2f + swayOffset) * 8.0f;
+    drawStemRibbon(4, 48.0f, 2.0f, 2.0f, 5.0f, swayAngle, true, 0.55f);
+}
+
+static void drawPebble(float x, float y, float radius, const Color &color) {
+    drawFilledEllipseFromCircle(x, y, radius, radius, color, 1.0f);
+    drawFilledEllipseFromCircle(x - radius * 0.35f, y + radius * 0.30f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f}, 0.85f);
+}
+
+static void drawShell(float x, float y, float radius, const Color &color) {
+    float startAngle = -0.6f * PI;
+    float sweep = 1.2f * PI;
+    for (int i = 0; i < 5; ++i) {
+        float a0 = startAngle + (sweep * i) / 5.0f;
+        float a1 = startAngle + (sweep * (i + 1)) / 5.0f;
+        glColor4f(color.r, color.g, color.b, 1.0f);
+        glBegin(GL_TRIANGLES);
+        glVertex2f(x, y);
+        glVertex2f(x + std::cos(a0) * radius, y + std::sin(a0) * radius);
+        glVertex2f(x + std::cos(a1) * radius, y + std::sin(a1) * radius);
+        glEnd();
+    }
+
+    Color hinge = {color.r * 0.75f, color.g * 0.75f, color.b * 0.75f};
+    drawFilledEllipseFromCircle(x, y, 2.0f, 2.0f, hinge, 1.0f);
+}
+
+static void drawSand() {
+    static const Color pebblePalette[4] = {
+        {0.55f, 0.55f, 0.55f},
+        {0.35f, 0.35f, 0.38f},
+        {0.52f, 0.42f, 0.30f},
+        {0.58f, 0.38f, 0.30f}
+    };
+    static const Color shellPalette[2] = {
+        {0.95f, 0.90f, 0.78f},
+        {0.92f, 0.75f, 0.60f}
+    };
+
+    // Layer 1: deep base gradient.
+    glBegin(GL_QUADS);
+    glColor4f(0.45f, 0.32f, 0.18f, 1.0f);
+    glVertex2f(0.0f, 0.0f);
+    glVertex2f(WINDOW_WIDTH, 0.0f);
+    glColor4f(0.78f, 0.62f, 0.38f, 1.0f);
+    glVertex2f(WINDOW_WIDTH, 70.0f);
+    glVertex2f(0.0f, 70.0f);
+    glEnd();
+
+    // Layer 2: dune body with bumpy top.
+    glColor4f(0.82f, 0.68f, 0.42f, 1.0f);
+    glBegin(GL_POLYGON);
+    glVertex2f(0.0f, 0.0f);
+    glVertex2f(WINDOW_WIDTH, 0.0f);
+    for (int i = 30; i >= 0; --i) {
+        float x = WINDOW_WIDTH * (static_cast<float>(i) / 30.0f);
+        glVertex2f(x, duneTopY(x));
+    }
+    glEnd();
+
+    // Layer 3: ripple marks.
+    glColor4f(0.68f, 0.54f, 0.32f, 0.95f);
     glLineWidth(1.0f);
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < 12; ++i) {
         glBegin(GL_LINE_STRIP);
         for (int x = 0; x <= WINDOW_WIDTH; x += 3) {
-            float y = 68.0f + i * 5.0f + 2.0f * std::sin(x * 0.08f + static_cast<float>(i));
+            float y = duneTopY(static_cast<float>(x)) - 4.0f + i * 4.0f + 1.5f * std::sin(x * 0.05f + i * 0.7f);
             glVertex2f(static_cast<float>(x), y);
         }
         glEnd();
     }
 
-    for (int i = 0; i < SAND_DOT_COUNT; ++i) {
-        Color dotColor = dotPalette[sandDotColorIndex[i]];
-        drawFilledEllipseFromCircle(sandDotX[i], sandDotY[i], 1.0f + (i % 2), 1.0f + (i % 2), dotColor, 1.0f);
+    // Layer 4: pebbles and shells.
+    for (int i = 0; i < PEBBLE_COUNT; ++i) {
+        drawPebble(pebbleX[i], pebbleY[i], pebbleRadius[i], pebblePalette[pebbleColorIndex[i]]);
+    }
+    for (int i = 0; i < SHELL_COUNT; ++i) {
+        drawShell(shellX[i], shellY[i], shellRadius[i], shellPalette[shellColorIndex[i]]);
     }
 
-    glColor4f(1.0f, 0.95f, 0.80f, 0.95f);
-    glLineWidth(2.0f);
+    // Layer 5: wet sand sheen.
+    glColor4f(0.95f, 0.88f, 0.70f, 0.95f);
+    glLineWidth(2.5f);
     glBegin(GL_LINE_STRIP);
     for (int x = 0; x <= WINDOW_WIDTH; x += 3) {
-        float y = 60.0f + 3.0f * std::sin(x * 0.06f);
-        glVertex2f(static_cast<float>(x), y);
+        glVertex2f(static_cast<float>(x), duneTopY(static_cast<float>(x)));
     }
     glEnd();
+
+    // Layer 6: drifting sand particles above dunes.
+    for (int i = 0; i < SAND_PARTICLE_COUNT; ++i) {
+        sandParticleY[i] += 0.2f;
+        float limit = duneTopY(sandParticleX[i]) + 40.0f;
+        if (sandParticleY[i] > limit) {
+            sandParticleX[i] += randomFloat(-6.0f, 6.0f);
+            sandParticleX[i] = clampValue(sandParticleX[i], 5.0f, WINDOW_WIDTH - 5.0f);
+            sandParticleY[i] = duneTopY(sandParticleX[i]) + randomFloat(2.0f, 8.0f);
+        }
+        drawFilledEllipseFromCircle(sandParticleX[i], sandParticleY[i], 1.0f, 1.0f, {0.80f, 0.70f, 0.50f}, 0.6f);
+    }
+
     glLineWidth(1.0f);
 }
 
@@ -509,51 +760,36 @@ static void drawRock(float x, float y, float scale, const Color &color) {
 }
 
 static void drawPlants() {
-    const float baseX[PLANT_COUNT] = {50.0f, 120.0f, 220.0f, 350.0f, 480.0f, 580.0f, 680.0f};
+    const float basePositions[PLANT_COUNT] = {55.0f, 110.0f, 190.0f, 270.0f, 360.0f, 440.0f, 520.0f, 610.0f, 690.0f};
+    float xScale = WINDOW_WIDTH / 750.0f;
 
     for (int i = 0; i < PLANT_COUNT; ++i) {
-        float px = baseX[i];
-        float py = 60.0f;
-        int segmentCount = (i % 2 == 0) ? 8 : 6;
-        float swayAngle = std::sin(gameTime * 1.2f + plantSwayOffset[i]) * 8.0f;
+        float baseX = basePositions[i] * xScale;
 
-        for (int s = 0; s < segmentCount; ++s) {
-            float t = static_cast<float>(s) / static_cast<float>(segmentCount - 1);
-            Color stemColor = {
-                0.0f + (0.3f - 0.0f) * t,
-                0.4f + (0.9f - 0.4f) * t,
-                0.1f + (0.2f - 0.1f) * t
-            };
+        glPushMatrix();
+        glTranslatef(baseX, 62.0f, 0.0f);
 
-            int segmentLen = 18 + ((i + s) % 7);
-            float bend = 20.0f + static_cast<float>((i * 3 + s * 5) % 16);
-            float angleFromVertical = ((s % 2 == 0) ? bend : -bend) + swayAngle;
-            float rad = angleFromVertical * PI / 180.0f;
+        if (i == 0 || i == 3 || i == 6) {
+            drawSeaweedTypeA(plantSwayOffset[i]);
+        } else if (i == 2 || i == 5 || i == 8) {
+            drawSeaweedTypeB(plantSwayOffset[i]);
+        } else {
+            glPushMatrix();
+            glTranslatef(-8.0f * xScale, 0.0f, 0.0f);
+            drawSeaweedTypeC(plantSwayOffset[i] + 0.3f);
+            glPopMatrix();
 
-            float nx = px + std::sin(rad) * segmentLen;
-            float ny = py + std::cos(rad) * segmentLen;
+            glPushMatrix();
+            drawSeaweedTypeC(plantSwayOffset[i] + 1.1f);
+            glPopMatrix();
 
-            glColor4f(stemColor.r, stemColor.g, stemColor.b, 1.0f);
-            bresenhamLine(static_cast<int>(px), static_cast<int>(py), static_cast<int>(nx), static_cast<int>(ny));
-
-            Color leafColor = {
-                clampValue(stemColor.r + 0.10f, 0.0f, 1.0f),
-                clampValue(stemColor.g + 0.08f, 0.0f, 1.0f),
-                clampValue(stemColor.b + 0.03f, 0.0f, 1.0f)
-            };
-            glColor4f(leafColor.r, leafColor.g, leafColor.b, 0.9f);
-            glBegin(GL_POLYGON);
-            for (int p = 0; p < 8; ++p) {
-                float a = (2.0f * PI * p) / 8.0f;
-                float lx = nx + std::cos(a) * 2.8f;
-                float ly = ny + std::sin(a) * 1.8f;
-                glVertex2f(lx, ly);
-            }
-            glEnd();
-
-            px = nx;
-            py = ny;
+            glPushMatrix();
+            glTranslatef(8.0f * xScale, 0.0f, 0.0f);
+            drawSeaweedTypeC(plantSwayOffset[i] + 1.9f);
+            glPopMatrix();
         }
+
+        glPopMatrix();
     }
 }
 
@@ -1250,7 +1486,7 @@ static void reshape(int width, int height) {
 
 static void initGame() {
     std::srand(static_cast<unsigned int>(std::time(nullptr)));
-    initSandDots();
+    initSeabedDecor();
     initPlantSwayOffsets();
     resetGame();
 
